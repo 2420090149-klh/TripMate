@@ -1,11 +1,14 @@
 import { useState } from 'react';
-import { Copy, Trash2, UserPlus, Check, RotateCcw } from 'lucide-react';
+import { Copy, Trash2, UserPlus, Check, RotateCcw, Share2, LogOut } from 'lucide-react';
 import { COVER_OPTIONS, CURRENCIES, MEMBER_COLORS } from '../data/constants';
 import { generateId } from '../utils/format';
 import { Avatar } from './shared';
 
 export function SettingsTab({
   trip,
+  isCollaboratorOnly = false,
+  onOpenShareModal,
+  onLeaveTrip,
   onUpdateTrip,
   onDuplicateTrip,
   onDeleteTrip,
@@ -288,6 +291,17 @@ export function SettingsTab({
           <div className="panel-body" style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
             <button
               type="button"
+              id="settings-share-trip-btn"
+              className="btn btn-secondary"
+              style={{ justifyContent: 'flex-start' }}
+              onClick={onOpenShareModal}
+            >
+              <Share2 size={15} />
+              Share trip code &amp; invite link
+            </button>
+
+            <button
+              type="button"
               className="btn btn-secondary"
               style={{ justifyContent: 'flex-start' }}
               onClick={() => onDuplicateTrip(trip.id)}
@@ -303,10 +317,21 @@ export function SettingsTab({
               onClick={onResetDemo}
             >
               <RotateCcw size={15} />
-              Restore sample trips
+              Add sample trips
             </button>
 
-            {!confirmDelete ? (
+            {isCollaboratorOnly ? (
+              <button
+                type="button"
+                id="settings-leave-trip-btn"
+                className="btn btn-danger-ghost"
+                style={{ justifyContent: 'flex-start' }}
+                onClick={() => onLeaveTrip(trip.id)}
+              >
+                <LogOut size={15} />
+                Leave this shared trip
+              </button>
+            ) : !confirmDelete ? (
               <button
                 type="button"
                 id="delete-trip-btn"

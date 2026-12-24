@@ -5,6 +5,7 @@ import {
   Plus,
   Download,
   FileText,
+  Share2,
   Receipt,
   Scale,
   PieChart,
@@ -21,6 +22,7 @@ export function TripHeader({
   onAddExpense,
   onOpenDataModal,
   onExportPdf,
+  onOpenShareModal,
 }) {
   const days = getTripDays(trip.startDate, trip.endDate);
   const memberCount = Math.max(1, trip.members.length);
@@ -72,6 +74,16 @@ export function TripHeader({
               </div>
 
               <div className="trip-hero-actions">
+                <button
+                  type="button"
+                  id="hero-share-btn"
+                  className="btn btn-secondary btn-sm"
+                  title="Share trip code"
+                  onClick={onOpenShareModal}
+                >
+                  <Share2 size={15} aria-hidden="true" />
+                  <span className="btn-text-desktop">Share</span>
+                </button>
                 <button
                   type="button"
                   id="hero-pdf-btn"

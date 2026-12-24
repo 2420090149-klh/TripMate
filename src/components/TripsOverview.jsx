@@ -1,9 +1,9 @@
-import { CalendarDays, MapPin, Plus, ArrowRight, Download, CheckCircle2 } from 'lucide-react';
+import { CalendarDays, MapPin, Plus, ArrowRight, Download, CheckCircle2, UserPlus, Users } from 'lucide-react';
 import { computeTripBalances } from '../utils/settlements';
 import { formatDateRange, formatMoney } from '../utils/format';
 import { Avatar } from './shared';
 
-export function TripsOverview({ trips, onSelectTrip, onOpenNewTrip, onOpenDataModal }) {
+export function TripsOverview({ trips, onSelectTrip, onOpenNewTrip, onOpenJoinTrip, onOpenDataModal }) {
   const activeCount = trips.filter((t) => t.status === 'active').length;
   const totalExpenses = trips.reduce((acc, t) => acc + (t.expenses?.length || 0), 0);
   const settledCount = trips.filter((t) => computeTripBalances(t).isSettled).length;
@@ -16,11 +16,20 @@ export function TripsOverview({ trips, onSelectTrip, onOpenNewTrip, onOpenDataMo
             Your Trips
           </h1>
           <p className="overview-subtitle">
-            Keep budgets clear, split costs fairly, and settle up in the fewest transfers.
+            Keep budgets clear, split costs fairly, and share a trip code to collaborate.
           </p>
         </div>
 
         <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
+          <button
+            type="button"
+            id="overview-join-trip"
+            className="btn btn-secondary"
+            onClick={onOpenJoinTrip}
+          >
+            <UserPlus size={16} aria-hidden="true" />
+            Join with Code
+          </button>
           <button
             type="button"
             id="overview-import-export"
@@ -48,7 +57,7 @@ export function TripsOverview({ trips, onSelectTrip, onOpenNewTrip, onOpenDataMo
             <div className="summary-tile-label">Active Trips</div>
             <div className="summary-tile-value tabular">{activeCount}</div>
             <div className="summary-tile-note">
-              {trips.length} total saved locally
+              {trips.length} total in workspace
             </div>
           </div>
           <div className="summary-tile">
@@ -72,6 +81,7 @@ export function TripsOverview({ trips, onSelectTrip, onOpenNewTrip, onOpenDataMo
           const pct = trip.budget > 0 ? Math.min(100, (totalSpent / trip.budget) * 100) : 0;
           const overBudget = trip.budget > 0 && totalSpent > trip.budget;
           const warnBudget = trip.budget > 0 && !overBudget && pct >= 80;
+          const isShared = Array.isArray(trip.memberIds) && trip.memberIds.length > 1;
 
           return (
             <button
@@ -84,9 +94,17 @@ export function TripsOverview({ trips, onSelectTrip, onOpenNewTrip, onOpenDataMo
               <div className="trip-card-cover">
                 <img src={trip.cover || '/covers/mountains.jpg'} alt={trip.destination || trip.name} />
                 <div className="trip-card-cover-overlay">
-                  <span className="trip-card-status">
-                    {trip.status === 'completed' ? 'Completed' : 'Active'}
-                  </span>
+                  <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
+                    <span className="trip-card-status">
+                      {trip.status === 'completed' ? 'Completed' : 'Active'}
+                    </span>
+                    {isShared && (
+                      <span className="trip-card-status" style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
+                        <Users size={11} aria-hidden="true" />
+                        Shared
+                      </span>
+                    )}
+                  </div>
                   <div className="avatar-stack">
                     {trip.members.slice(0, 4).map((m) => (
                       <Avatar key={m.id} member={m} size={28} />

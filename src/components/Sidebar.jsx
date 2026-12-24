@@ -8,6 +8,7 @@ import {
   PieChart,
   Settings2,
   Smartphone,
+  UserPlus,
 } from 'lucide-react';
 import { computeTripBalances } from '../utils/settlements';
 import { formatMoney } from '../utils/format';
@@ -27,6 +28,7 @@ export function Sidebar({
   onSelectOverview,
   onSelectTrip,
   onOpenNewTrip,
+  onOpenJoinTrip,
   onOpenDataModal,
 }) {
   return (
@@ -69,6 +71,17 @@ export function Sidebar({
         >
           <Plus size={16} strokeWidth={2.2} aria-hidden="true" />
           New Trip
+        </button>
+
+        <button
+          type="button"
+          id="sidebar-join-trip"
+          className="btn btn-secondary btn-sm"
+          style={{ width: '100%', justifyContent: 'center' }}
+          onClick={onOpenJoinTrip}
+        >
+          <UserPlus size={15} aria-hidden="true" />
+          Join with Code
         </button>
       </div>
 

@@ -4,7 +4,12 @@ A calm, editorial **Trip Expense Manager** built with React and Vite. Plan trip 
 
 ## Features
 
-- **Google Sign-In & Cloud Sync**: Sign in with Google (Firebase Auth) to store and sync your trips in real time across devices via **Firestore Enterprise** (`tripmate-db`), protected by owner-isolated security rules (`/users/{uid}/trips/{tripId}`). Preview sample trips before signing in, with deferred Google Sign-In when saving changes.
+- **Google Sign-In & Cloud Sync**: Sign in with Google (Firebase Auth) to store and sync your trips in real time across devices via **Firestore Enterprise** (`tripmate-db`), using normalized subcollections (`/trips/{tripId}/members`, `/expenses`, `/settlements`) protected by verified Google-only, owner/collaborator security rules.
+- **Shareable Trip Codes & Collaboration**:
+  - Every cloud trip gets a unique high-entropy Trip Code (`TM-XXXXX-XXXXX`) and copyable invite link (`/?join=<code>`).
+  - Friends signed in with Google can click **Join with Code** (or open the invite link) to join the trip, view all expenses, balances, insights, PDF reports, and log expenses together in real time.
+  - Trip owners can pause/re-enable joining anytime, while collaborators can leave a shared trip without affecting others.
+  - Author attribution (`addedByUid`) keeps edits and deletions scoped strictly to the item author or trip owner.
 - **Multi-Trip Workspace**: Manage multiple trips with custom destinations, dates, base currencies, budgets, notes, status (`Active` / `Completed`), and editorial cover artwork.
 - **Smart Expense Ledger**:
   - Add, edit, and delete expenses with Undo toast recovery.

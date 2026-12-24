@@ -1,41 +1,43 @@
 rules_version = '2';
 
 // Assumed Data Model:
-// Collection users/{uid}/trips (ID: tripId matching ^[a-zA-Z0-9_-]{1,120}$) ->
-//   id: string (required, immutable, matches tripId, 1..120)
-//   ownerId: string (required, immutable, equals request.auth.uid and path uid, 1..128)
-//   name: string (required, 1..120)
-//   destination: string (required, 0..160)
-//   startDate: string (required, 0..20, empty or YYYY-MM-DD with valid month/day range)
-//   endDate: string (required, 0..20, empty or YYYY-MM-DD with valid month/day range)
-//   currency: string (required, 3..10, uppercase letters ^[A-Z]{3,10}$)
-//   budget: number (required, 0..100000000000)
-//   cover: string (required, 0..500, /covers/<name>.(jpg|jpeg|png|webp) or https:// URL)
-//   status: string (required, 'active' or 'completed')
-//   notes: string (required, 0..2000)
-//   isSample: bool (required)
-//   members: list (required, 1..30 map items; atomic single-doc ledger)
-//   expenses: list (required, 0..250 map items; atomic single-doc ledger)
-//   settlements: list (required, 0..250 map items; atomic single-doc ledger)
-//   createdAt: timestamp (required, immutable, equals request.time on create)
-//   updatedAt: timestamp (required, equals request.time on create and update)
+// /trips/{tripId} (ID == joinCode, format ^TM[A-HJ-NP-Z2-9]{10,14}$, >= 50-bit CSPRNG) ->
+//   id, joinCode (immutable, == tripId), ownerId (immutable), memberIds (1..50 unique UIDs),
+//   revokedIds (0..50 unique UIDs, disjoint from memberIds; owner manages revocations from memberIds/existing revokedIds),
+//   sharingEnabled (bool), name (1..120 non-ws), destination (0..160), startDate/endDate (YYYY-MM-DD or ''),
+//   currency (^[A-Z]{3,10}$), budget (0..1e11), cover (local /covers/ path), status ('active'|'completed'),
+//   notes (0..2000), isSample (bool, immutable), createdAt (immutable == request.time), updatedAt (== request.time)
+// /trips/{tripId}/members/{memberId} ->
+//   id (== memberId, 1..80), name (1..80 non-ws), color (^#[0-9a-fA-F]{6}$), addedByUid (immutable), createdAt (immutable)
+// /trips/{tripId}/expenses/{expenseId} ->
+//   id (== expenseId, 1..80), title (1..120 non-ws), amount/originalAmount (0..1e11), originalCurrency,
+//   exchangeRate (>0..1e6), date, category (enum), paidBy (1..80 non-ws), paymentMethod (0..40),
+//   splitType (enum), splits (1..30 items, [0] schema-validated), note (0..500), addedByUid (immutable), createdAt (immutable), updatedAt
+// /trips/{tripId}/settlements/{settlementId} ->
+//   id (== settlementId, 1..80), from (1..80), to (1..80, != from), amount (>0..1e11),
+//   date, note (0..300), addedByUid (immutable), createdAt (immutable)
 //
 // Access Matrix:
-// Collection /users/{uid}/trips/{tripId} ->
-//   get, list: authenticated owner only (request.auth.uid == uid)
-//   create: authenticated owner only (uid == request.auth.uid, ownerId == uid, id == tripId, createdAt/updatedAt == request.time, isValidTrip)
-//   update: authenticated owner only (uid == request.auth.uid, id/ownerId/createdAt immutable, updatedAt == request.time, isValidTrip)
-//   delete: authenticated owner only (request.auth.uid == uid)
+// All operations require verified Google Sign-In (sign_in_provider == 'google.com' && email_verified == true).
+// /trips/{tripId}:
+//   get, list: owner or joined memberId only (NO unjoined reads!)
+//   create: owner (memberIds == [uid], revokedIds == [], request.time timestamps)
+//   update: (1) owner (shrink-only memberIds, revoke from current memberIds or keep/un-revoke existing revokedIds),
+//           (2) collaborator (notes only — all settings/ACL fields immutable),
+//           (3) blind self-join (sharingEnabled == true, not revoked, +1 unique UID delta on memberIds),
+//           (4) self-leave (-1 unique UID delta, owner stays)
+//   delete: owner only
+// Subcollections (members, expenses, settlements):
+//   get, list, create: parent trip owner or joined member (addedByUid == uid on create)
+//   update, delete: item author (addedByUid == uid) or parent trip owner (id, addedByUid, createdAt immutable)
 // All other paths: denied by default.
 
 service cloud.firestore {
   match /databases/{database}/documents {
     function isAuthenticated() {
-      return request.auth != null;
-    }
-
-    function isOwner(uid) {
-      return isAuthenticated() && request.auth.uid == uid;
+      return request.auth != null
+        && request.auth.token.get('firebase', {}).get('sign_in_provider', '') == 'google.com'
+        && request.auth.token.get('email_verified', false) == true;
     }
 
     function hasRequiredFields(data, fields) {
@@ -50,32 +52,73 @@ service cloud.firestore {
       return !request.resource.data.diff(resource.data).affectedKeys().hasAny(fields);
     }
 
+    function isNonEmptyString(val, maxLen) {
+      return val is string && val.size() >= 1 && val.size() <= maxLen && val.matches('(?s).*\\S.*');
+    }
+
     function isValidDateString(value) {
       return value is string && value.size() <= 20
         && (value == '' || value.matches('^(19|20)[0-9]{2}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])$'));
     }
 
     function isValidCover(value) {
-      return value is string && value.size() <= 500
-        && (value == ''
-          || value.matches('^/covers/[a-zA-Z0-9_-]+[.](jpg|jpeg|png|webp)$')
-          || value.matches('^https://[^\\s]+$'));
+      return value is string && value.size() <= 200
+        && (value == '' || value.matches('^/covers/[a-zA-Z0-9_-]+[.](jpg|jpeg|png|webp)$'));
+    }
+
+    function isValidSplitEntry(entry) {
+      return entry is map
+        && entry.keys().hasAll(['memberId', 'value'])
+        && entry.keys().hasOnly(['memberId', 'value'])
+        && isNonEmptyString(entry.memberId, 80)
+        && entry.value is number && entry.value >= 0 && entry.value <= 100000000000;
+    }
+
+    function tripExists(tripId) {
+      return exists(/databases/$(database)/documents/trips/$(tripId));
+    }
+
+    function getTrip(tripId) {
+      return get(/databases/$(database)/documents/trips/$(tripId)).data;
+    }
+
+    function isTripMember(tripId) {
+      return isAuthenticated() && tripExists(tripId)
+        && (getTrip(tripId).get('ownerId', '') == request.auth.uid
+          || request.auth.uid in getTrip(tripId).get('memberIds', []));
+    }
+
+    function isTripOwner(tripId) {
+      return isAuthenticated() && tripExists(tripId)
+        && getTrip(tripId).get('ownerId', '') == request.auth.uid;
     }
 
     function isValidTrip(data) {
       return hasRequiredFields(data, [
-          'id', 'ownerId', 'name', 'destination', 'startDate', 'endDate',
-          'currency', 'budget', 'cover', 'status', 'notes', 'isSample',
-          'members', 'expenses', 'settlements', 'createdAt', 'updatedAt'
+          'id', 'joinCode', 'ownerId', 'memberIds', 'revokedIds', 'sharingEnabled',
+          'name', 'destination', 'startDate', 'endDate', 'currency',
+          'budget', 'cover', 'status', 'notes', 'isSample', 'createdAt', 'updatedAt'
         ])
         && hasOnlyAllowedFields(data, [
-          'id', 'ownerId', 'name', 'destination', 'startDate', 'endDate',
-          'currency', 'budget', 'cover', 'status', 'notes', 'isSample',
-          'members', 'expenses', 'settlements', 'createdAt', 'updatedAt'
+          'id', 'joinCode', 'ownerId', 'memberIds', 'revokedIds', 'sharingEnabled',
+          'name', 'destination', 'startDate', 'endDate', 'currency',
+          'budget', 'cover', 'status', 'notes', 'isSample', 'createdAt', 'updatedAt'
         ])
-        && data.id is string && data.id.matches('^[a-zA-Z0-9_-]{1,120}$')
+        && data.id is string && data.id.matches('^TM[A-HJ-NP-Z2-9]{10,14}$')
+        && data.joinCode is string && data.joinCode.matches('^TM[A-HJ-NP-Z2-9]{10,14}$')
+        && data.id == data.joinCode
         && data.ownerId is string && data.ownerId.size() >= 1 && data.ownerId.size() <= 128
-        && data.name is string && data.name.size() >= 1 && data.name.size() <= 120
+        && data.memberIds is list
+        && data.memberIds.size() >= 1 && data.memberIds.size() <= 50
+        && data.memberIds.size() == data.memberIds.toSet().size()
+        && data.ownerId in data.memberIds
+        && data.revokedIds is list
+        && data.revokedIds.size() <= 50
+        && data.revokedIds.size() == data.revokedIds.toSet().size()
+        && !(data.ownerId in data.revokedIds)
+        && data.memberIds.toSet().intersection(data.revokedIds.toSet()).size() == 0
+        && data.sharingEnabled is bool
+        && isNonEmptyString(data.name, 120)
         && data.destination is string && data.destination.size() <= 160
         && isValidDateString(data.startDate)
         && isValidDateString(data.endDate)
@@ -86,30 +129,171 @@ service cloud.firestore {
         && data.status is string && (data.status == 'active' || data.status == 'completed')
         && data.notes is string && data.notes.size() <= 2000
         && data.isSample is bool
-        && data.members is list && data.members.size() >= 1 && data.members.size() <= 30
-        && data.members[0] is map
-        && data.expenses is list && data.expenses.size() <= 250
-        && (data.expenses.size() == 0 || data.expenses[0] is map)
-        && data.settlements is list && data.settlements.size() <= 250
-        && (data.settlements.size() == 0 || data.settlements[0] is map)
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
     }
 
-    match /users/{uid}/trips/{tripId} {
-      allow get, list: if isOwner(uid);
-      allow create: if isOwner(uid)
-        && request.resource.data.ownerId == uid
+    function isValidMember(data) {
+      return hasRequiredFields(data, ['id', 'name', 'color', 'addedByUid', 'createdAt'])
+        && hasOnlyAllowedFields(data, ['id', 'name', 'color', 'addedByUid', 'createdAt'])
+        && isNonEmptyString(data.id, 80)
+        && isNonEmptyString(data.name, 80)
+        && data.color is string && data.color.matches('^#[0-9a-fA-F]{6}$')
+        && data.addedByUid is string && data.addedByUid.size() >= 1 && data.addedByUid.size() <= 128
+        && data.createdAt is timestamp;
+    }
+
+    function isValidExpense(data) {
+      return hasRequiredFields(data, [
+          'id', 'title', 'amount', 'originalAmount', 'originalCurrency', 'exchangeRate',
+          'date', 'category', 'paidBy', 'paymentMethod', 'splitType', 'splits', 'note',
+          'addedByUid', 'createdAt', 'updatedAt'
+        ])
+        && hasOnlyAllowedFields(data, [
+          'id', 'title', 'amount', 'originalAmount', 'originalCurrency', 'exchangeRate',
+          'date', 'category', 'paidBy', 'paymentMethod', 'splitType', 'splits', 'note',
+          'addedByUid', 'createdAt', 'updatedAt'
+        ])
+        && isNonEmptyString(data.id, 80)
+        && isNonEmptyString(data.title, 120)
+        && data.amount is number && data.amount >= 0 && data.amount <= 100000000000
+        && data.originalAmount is number && data.originalAmount >= 0 && data.originalAmount <= 100000000000
+        && data.originalCurrency is string && data.originalCurrency.matches('^[A-Z]{3,10}$')
+        && data.exchangeRate is number && data.exchangeRate > 0 && data.exchangeRate <= 1000000
+        && isValidDateString(data.date)
+        && data.category is string && data.category in ['food', 'stay', 'transport', 'activities', 'shopping', 'other']
+        && isNonEmptyString(data.paidBy, 80)
+        && data.paymentMethod is string && data.paymentMethod.size() <= 40
+        && data.splitType is string && data.splitType in ['equal', 'exact', 'percent', 'shares']
+        && data.splits is list && data.splits.size() >= 1 && data.splits.size() <= 30
+        && isValidSplitEntry(data.splits[0])
+        && data.note is string && data.note.size() <= 500
+        && data.addedByUid is string && data.addedByUid.size() >= 1 && data.addedByUid.size() <= 128
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidSettlement(data) {
+      return hasRequiredFields(data, ['id', 'from', 'to', 'amount', 'date', 'note', 'addedByUid', 'createdAt'])
+        && hasOnlyAllowedFields(data, ['id', 'from', 'to', 'amount', 'date', 'note', 'addedByUid', 'createdAt'])
+        && isNonEmptyString(data.id, 80)
+        && isNonEmptyString(data.from, 80)
+        && isNonEmptyString(data.to, 80)
+        && data.from != data.to
+        && data.amount is number && data.amount > 0 && data.amount <= 100000000000
+        && isValidDateString(data.date)
+        && data.note is string && data.note.size() <= 300
+        && data.addedByUid is string && data.addedByUid.size() >= 1 && data.addedByUid.size() <= 128
+        && data.createdAt is timestamp;
+    }
+
+    function isOwnerUpdate() {
+      return resource.data.get('ownerId', '') == request.auth.uid
+        && isValidTrip(request.resource.data)
+        && areImmutableFieldsUnchanged(['id', 'joinCode', 'ownerId', 'createdAt', 'isSample'])
+        && request.auth.uid in request.resource.data.memberIds
+        && resource.data.get('memberIds', []).toSet().intersection(request.resource.data.memberIds.toSet()) == request.resource.data.memberIds.toSet()
+        && request.resource.data.revokedIds.toSet().difference(resource.data.get('revokedIds', []).toSet().union(resource.data.get('memberIds', []).toSet())).size() == 0
+        && request.resource.data.updatedAt == request.time;
+    }
+
+    function isCollaboratorUpdate() {
+      return request.auth.uid in resource.data.get('memberIds', [])
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['notes', 'updatedAt'])
+        && isValidTrip(request.resource.data)
+        && request.resource.data.updatedAt == request.time;
+    }
+
+    function isSelfJoinUpdate() {
+      return resource.data.get('sharingEnabled', false) == true
+        && !(request.auth.uid in resource.data.get('memberIds', []))
+        && !(request.auth.uid in resource.data.get('revokedIds', []))
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['memberIds', 'updatedAt'])
+        && request.resource.data.memberIds is list
+        && request.resource.data.memberIds.size() == resource.data.get('memberIds', []).size() + 1
+        && request.resource.data.memberIds.size() <= 50
+        && request.resource.data.memberIds.size() == request.resource.data.memberIds.toSet().size()
+        && request.resource.data.memberIds.toSet() == resource.data.get('memberIds', []).toSet().union([request.auth.uid].toSet())
+        && request.resource.data.updatedAt == request.time;
+    }
+
+    function isSelfLeaveUpdate() {
+      return request.auth.uid in resource.data.get('memberIds', [])
+        && resource.data.get('ownerId', '') != request.auth.uid
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['memberIds', 'updatedAt'])
+        && request.resource.data.memberIds is list
+        && request.resource.data.memberIds.size() == resource.data.get('memberIds', []).size() - 1
+        && request.resource.data.memberIds.size() == request.resource.data.memberIds.toSet().size()
+        && request.resource.data.memberIds.toSet() == resource.data.get('memberIds', []).toSet().difference([request.auth.uid].toSet())
+        && resource.data.get('ownerId', '') in request.resource.data.memberIds
+        && request.resource.data.updatedAt == request.time;
+    }
+
+    match /trips/{tripId} {
+      allow get: if isAuthenticated()
+        && (resource.data.get('ownerId', '') == request.auth.uid
+          || request.auth.uid in resource.data.get('memberIds', []));
+      allow list: if isAuthenticated()
+        && request.auth.uid in resource.data.memberIds;
+      allow create: if isAuthenticated()
+        && request.resource.data.ownerId == request.auth.uid
         && request.resource.data.id == tripId
+        && request.resource.data.joinCode == tripId
+        && request.resource.data.memberIds == [request.auth.uid]
+        && request.resource.data.revokedIds == []
         && request.resource.data.createdAt == request.time
         && request.resource.data.updatedAt == request.time
         && isValidTrip(request.resource.data);
-      allow update: if isOwner(uid)
-        && resource.data.ownerId == uid
-        && areImmutableFieldsUnchanged(['id', 'ownerId', 'createdAt'])
-        && request.resource.data.updatedAt == request.time
-        && isValidTrip(request.resource.data);
-      allow delete: if isOwner(uid) && resource.data.ownerId == uid;
+      allow update: if isAuthenticated()
+        && (isOwnerUpdate() || isCollaboratorUpdate() || isSelfJoinUpdate() || isSelfLeaveUpdate());
+      allow delete: if isAuthenticated() && resource.data.get('ownerId', '') == request.auth.uid;
+
+      match /members/{memberId} {
+        allow get, list: if isTripMember(tripId);
+        allow create: if isTripMember(tripId)
+          && request.resource.data.id == memberId
+          && request.resource.data.addedByUid == request.auth.uid
+          && request.resource.data.createdAt == request.time
+          && isValidMember(request.resource.data);
+        allow update: if isTripMember(tripId)
+          && (isTripOwner(tripId) || resource.data.get('addedByUid', '') == request.auth.uid)
+          && areImmutableFieldsUnchanged(['id', 'addedByUid', 'createdAt'])
+          && isValidMember(request.resource.data);
+        allow delete: if isTripMember(tripId)
+          && (isTripOwner(tripId) || resource.data.get('addedByUid', '') == request.auth.uid);
+      }
+
+      match /expenses/{expenseId} {
+        allow get, list: if isTripMember(tripId);
+        allow create: if isTripMember(tripId)
+          && request.resource.data.id == expenseId
+          && request.resource.data.addedByUid == request.auth.uid
+          && request.resource.data.createdAt == request.time
+          && request.resource.data.updatedAt == request.time
+          && isValidExpense(request.resource.data);
+        allow update: if isTripMember(tripId)
+          && (isTripOwner(tripId) || resource.data.get('addedByUid', '') == request.auth.uid)
+          && areImmutableFieldsUnchanged(['id', 'addedByUid', 'createdAt'])
+          && request.resource.data.updatedAt == request.time
+          && isValidExpense(request.resource.data);
+        allow delete: if isTripMember(tripId)
+          && (isTripOwner(tripId) || resource.data.get('addedByUid', '') == request.auth.uid);
+      }
+
+      match /settlements/{settlementId} {
+        allow get, list: if isTripMember(tripId);
+        allow create: if isTripMember(tripId)
+          && request.resource.data.id == settlementId
+          && request.resource.data.addedByUid == request.auth.uid
+          && request.resource.data.createdAt == request.time
+          && isValidSettlement(request.resource.data);
+        allow update: if isTripMember(tripId)
+          && (isTripOwner(tripId) || resource.data.get('addedByUid', '') == request.auth.uid)
+          && areImmutableFieldsUnchanged(['id', 'addedByUid', 'createdAt'])
+          && isValidSettlement(request.resource.data);
+        allow delete: if isTripMember(tripId)
+          && (isTripOwner(tripId) || resource.data.get('addedByUid', '') == request.auth.uid);
+      }
     }
 
     match /{document=**} {
