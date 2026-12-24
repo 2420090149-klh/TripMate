@@ -21,9 +21,11 @@ A calm, editorial **Trip Expense Manager** built with React and Vite. Plan trip 
   - Daily spending bar chart across your trip dates.
   - Print-friendly trip report stylesheet (`@media print`).
 - **Export, Backup & Import**:
+  - Download a formatted **PDF Report** (KPIs, settlement plan, member balances, category summary, and full itemized ledger).
   - Export any trip as an RFC 4180 **CSV** spreadsheet or **JSON** backup.
   - Export all trips in a single JSON backup.
   - Import validated JSON backups in **Merge** or **Replace** mode.
+- **Add to Home Screen (PWA)**: Install TripMate directly on Android, iOS (Safari Share → Add to Home Screen), or desktop with custom icons, standalone window, and offline app-shell caching.
 - **Keyboard & Mobile Friendly**:
   - Press `N` to quickly add an expense when inside a trip; `Esc` to close drawers/modals.
   - Responsive desktop sidebar + mobile sticky bottom navigation bar.

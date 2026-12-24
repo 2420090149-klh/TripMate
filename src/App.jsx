@@ -19,7 +19,10 @@ import {
   subscribeUserTrips,
   updateTripInCloud,
 } from './utils/cloudTrips';
+import { exportTripPDF } from './utils/pdfExport';
 import { AuthNoticeBanner } from './components/AuthControls';
+import { InstallAppModal } from './components/InstallAppControl';
+import { useInstallPrompt } from './hooks/useInstallPrompt';
 import { MobileBottomNav, MobileHeader, Sidebar } from './components/Sidebar';
 import { TripsOverview } from './components/TripsOverview';
 import { TripHeader } from './components/TripHeader';
@@ -219,6 +222,8 @@ export default function App() {
 
   const balances = useMemo(() => computeTripBalances(activeTrip), [activeTrip]);
 
+  const installPrompt = useInstallPrompt();
+
   // Keyboard shortcuts: N to quick-add expense, Escape to close overlays
   useEffect(() => {
     function handleKeyDown(e) {
@@ -226,6 +231,7 @@ export default function App() {
         if (expenseDrawer) setExpenseDrawer(null);
         else if (showNewTripModal) setShowNewTripModal(false);
         else if (showDataModal) setShowDataModal(false);
+        else if (installPrompt.showGuide) installPrompt.closeGuide();
         return;
       }
 
@@ -242,7 +248,8 @@ export default function App() {
         activeTrip &&
         !expenseDrawer &&
         !showNewTripModal &&
-        !showDataModal
+        !showDataModal &&
+        !installPrompt.showGuide
       ) {
         e.preventDefault();
         setExpenseDrawer({ mode: 'new' });
@@ -251,7 +258,7 @@ export default function App() {
 
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [activeTrip, expenseDrawer, showNewTripModal, showDataModal]);
+  }, [activeTrip, expenseDrawer, showNewTripModal, showDataModal, installPrompt]);
 
   function handleSelectOverview() {
     setActiveTripId(null);
@@ -462,6 +469,24 @@ export default function App() {
     setActiveTab('expenses');
   }
 
+  async function handleExportPdf() {
+    if (!activeTrip) return;
+    try {
+      showToast('Generating PDF report…');
+      await exportTripPDF(activeTrip);
+      showToast('PDF report downloaded');
+    } catch {
+      showToast('Could not generate PDF report');
+    }
+  }
+
+  async function handleInstallApp() {
+    const result = await installPrompt.triggerInstall();
+    if (result === 'prompted') {
+      showToast('Follow the browser prompt to install TripMate');
+    }
+  }
+
   const standaloneUrl = useMemo(() => getStandaloneSignInUrl(), []);
 
   return (
@@ -473,6 +498,8 @@ export default function App() {
         authLoading={authLoading}
         signingIn={signingIn}
         syncStatus={syncStatus}
+        showInstallButton={!installPrompt.isInstalled}
+        onInstallApp={handleInstallApp}
         onSignIn={handleSignIn}
         onSignOut={handleSignOut}
         onSelectOverview={handleSelectOverview}
@@ -486,6 +513,8 @@ export default function App() {
           activeTrip={activeTrip}
           user={user}
           signingIn={signingIn}
+          showInstallButton={!installPrompt.isInstalled}
+          onInstallApp={handleInstallApp}
           onSignIn={handleSignIn}
           onSignOut={handleSignOut}
           onSelectOverview={handleSelectOverview}
@@ -521,6 +550,7 @@ export default function App() {
                 onBack={handleSelectOverview}
                 onAddExpense={() => setExpenseDrawer({ mode: 'new' })}
                 onOpenDataModal={() => setShowDataModal(true)}
+                onExportPdf={handleExportPdf}
               />
 
               {activeTab === 'expenses' && (
@@ -548,6 +578,7 @@ export default function App() {
                   trip={activeTrip}
                   balances={balances}
                   onFilterByCategory={handleFilterFromInsights}
+                  onExportPdf={handleExportPdf}
                 />
               )}
 
@@ -599,6 +630,13 @@ export default function App() {
           onImportTrips={handleImportTrips}
           onResetDemo={handleResetDemo}
           showToast={showToast}
+        />
+      )}
+
+      {installPrompt.showGuide && (
+        <InstallAppModal
+          isIOS={installPrompt.isIOS}
+          onClose={installPrompt.closeGuide}
         />
       )}
 

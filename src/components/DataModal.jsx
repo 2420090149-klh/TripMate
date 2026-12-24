@@ -1,11 +1,21 @@
 import { useRef, useState } from 'react';
-import { X, Download, Upload, FileSpreadsheet, FileJson, RotateCcw } from 'lucide-react';
+import {
+  X,
+  Download,
+  Upload,
+  FileSpreadsheet,
+  FileJson,
+  FileText,
+  Loader2,
+  RotateCcw,
+} from 'lucide-react';
 import {
   exportAllJSON,
   exportTripCSV,
   exportTripJSON,
   parseImportJSON,
 } from '../utils/storage';
+import { exportTripPDF } from '../utils/pdfExport';
 
 export function DataModal({
   trips,
@@ -19,6 +29,20 @@ export function DataModal({
   const [importMode, setImportMode] = useState('merge');
   const [importError, setImportError] = useState('');
   const [pendingTrips, setPendingTrips] = useState(null);
+  const [exportingPdf, setExportingPdf] = useState(false);
+
+  async function handleExportPdf() {
+    if (!activeTrip || exportingPdf) return;
+    setExportingPdf(true);
+    try {
+      await exportTripPDF(activeTrip);
+      showToast('PDF report downloaded');
+    } catch {
+      showToast('Could not generate PDF report');
+    } finally {
+      setExportingPdf(false);
+    }
+  }
 
   function handleFileChange(e) {
     const file = e.target.files?.[0];
@@ -78,6 +102,28 @@ export function DataModal({
 
             {activeTrip && (
               <>
+                <div className="export-option">
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
+                    <FileText size={20} color="var(--accent)" />
+                    <div>
+                      <div className="export-option-title">{activeTrip.name} — PDF Report</div>
+                      <div className="export-option-desc">
+                        Formatted summary with KPIs, settlement plan, balances &amp; full ledger
+                      </div>
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    id="export-pdf-btn"
+                    className="btn btn-primary btn-sm"
+                    disabled={exportingPdf}
+                    onClick={handleExportPdf}
+                  >
+                    {exportingPdf ? <Loader2 size={14} className="spin" /> : <Download size={14} />}
+                    PDF
+                  </button>
+                </div>
+
                 <div className="export-option">
                   <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
                     <FileSpreadsheet size={20} color="var(--positive)" />

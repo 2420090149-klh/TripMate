@@ -1,0 +1,32 @@
+{
+  "name": "TripMate — Trip Expense Manager",
+  "short_name": "TripMate",
+  "description": "Track shared trip expenses, split costs fairly, settle up in the fewest transfers, and export PDF/CSV reports.",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "orientation": "portrait-primary",
+  "theme_color": "#FAF8F4",
+  "background_color": "#FAF8F4",
+  "categories": ["finance", "travel", "productivity"],
+  "icons": [
+    {
+      "src": "/icons/icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/icons/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/icons/icon-maskable-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "maskable"
+    }
+  ]
+}

@@ -7,6 +7,7 @@ import {
   Scale,
   PieChart,
   Settings2,
+  Smartphone,
 } from 'lucide-react';
 import { computeTripBalances } from '../utils/settlements';
 import { formatMoney } from '../utils/format';
@@ -19,6 +20,8 @@ export function Sidebar({
   authLoading,
   signingIn,
   syncStatus,
+  showInstallButton,
+  onInstallApp,
   onSignIn,
   onSignOut,
   onSelectOverview,
@@ -121,6 +124,18 @@ export function Sidebar({
           <span>Export &amp; Backup</span>
         </button>
 
+        {showInstallButton && (
+          <button
+            type="button"
+            id="sidebar-install-app"
+            className="nav-item"
+            onClick={onInstallApp}
+          >
+            <Smartphone size={16} strokeWidth={1.9} aria-hidden="true" />
+            <span>Add to Home Screen</span>
+          </button>
+        )}
+
         <AccountCard
           user={user}
           authLoading={authLoading}
@@ -143,6 +158,8 @@ export function MobileHeader({
   activeTrip,
   user,
   signingIn,
+  showInstallButton,
+  onInstallApp,
   onSignIn,
   onSignOut,
   onSelectOverview,
@@ -165,7 +182,19 @@ export function MobileHeader({
         </span>
       </button>
 
-      <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+      <div style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
+        {showInstallButton && (
+          <button
+            type="button"
+            id="mobile-install-app"
+            className="icon-btn"
+            aria-label="Add TripMate to Home Screen"
+            title="Add to Home Screen"
+            onClick={onInstallApp}
+          >
+            <Smartphone size={18} />
+          </button>
+        )}
         <button
           type="button"
           className="icon-btn"

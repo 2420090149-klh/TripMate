@@ -1,9 +1,9 @@
 import { useMemo, useState } from 'react';
-import { Printer } from 'lucide-react';
+import { FileText, Printer } from 'lucide-react';
 import { CATEGORIES } from '../data/constants';
 import { formatDate, formatMoney, getDateSequence } from '../utils/format';
 
-export function InsightsTab({ trip, balances, onFilterByCategory }) {
+export function InsightsTab({ trip, balances, onFilterByCategory, onExportPdf }) {
   const [hoveredCat, setHoveredCat] = useState(null);
 
   const categoryRows = useMemo(() => {
@@ -86,14 +86,25 @@ export function InsightsTab({ trip, balances, onFilterByCategory }) {
             <h2 className="panel-title">Spending by Category</h2>
             <p className="panel-subtitle">Click a category to filter the ledger.</p>
           </div>
-          <button
-            type="button"
-            className="btn btn-secondary btn-sm no-print"
-            onClick={() => window.print()}
-          >
-            <Printer size={14} />
-            Print report
-          </button>
+          <div style={{ display: 'flex', gap: 6 }} className="no-print">
+            <button
+              type="button"
+              id="insights-pdf-btn"
+              className="btn btn-primary btn-sm"
+              onClick={onExportPdf}
+            >
+              <FileText size={14} />
+              PDF
+            </button>
+            <button
+              type="button"
+              className="btn btn-secondary btn-sm"
+              onClick={() => window.print()}
+            >
+              <Printer size={14} />
+              Print
+            </button>
+          </div>
         </div>
 
         <div className="panel-body">

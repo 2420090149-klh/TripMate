@@ -4,6 +4,7 @@ import {
   MapPin,
   Plus,
   Download,
+  FileText,
   Receipt,
   Scale,
   PieChart,
@@ -19,6 +20,7 @@ export function TripHeader({
   onBack,
   onAddExpense,
   onOpenDataModal,
+  onExportPdf,
 }) {
   const days = getTripDays(trip.startDate, trip.endDate);
   const memberCount = Math.max(1, trip.members.length);
@@ -72,8 +74,19 @@ export function TripHeader({
               <div className="trip-hero-actions">
                 <button
                   type="button"
+                  id="hero-pdf-btn"
+                  className="btn btn-secondary btn-sm"
+                  title="Download PDF report"
+                  onClick={onExportPdf}
+                >
+                  <FileText size={15} aria-hidden="true" />
+                  <span className="btn-text-desktop">PDF</span>
+                </button>
+                <button
+                  type="button"
                   id="hero-export-btn"
                   className="btn btn-secondary btn-sm"
+                  title="Export CSV, JSON, or Backup"
                   onClick={onOpenDataModal}
                 >
                   <Download size={15} aria-hidden="true" />
