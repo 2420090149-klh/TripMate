@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Copy, Trash2, UserPlus, Check, RotateCcw, Share2, LogOut } from 'lucide-react';
+import { Copy, Trash2, UserPlus, Check, Share2, LogOut } from 'lucide-react';
 import { COVER_OPTIONS, CURRENCIES, MEMBER_COLORS } from '../data/constants';
 import { generateId } from '../utils/format';
 import { Avatar } from './shared';
@@ -12,7 +12,6 @@ export function SettingsTab({
   onUpdateTrip,
   onDuplicateTrip,
   onDeleteTrip,
-  onResetDemo,
   showToast,
 }) {
   const [name, setName] = useState(trip.name);
@@ -308,16 +307,6 @@ export function SettingsTab({
             >
               <Copy size={15} />
               Duplicate trip as template
-            </button>
-
-            <button
-              type="button"
-              className="btn btn-secondary"
-              style={{ justifyContent: 'flex-start' }}
-              onClick={onResetDemo}
-            >
-              <RotateCcw size={15} />
-              Add sample trips
             </button>
 
             {isCollaboratorOnly ? (

@@ -7,7 +7,6 @@ import {
   FileJson,
   FileText,
   Loader2,
-  RotateCcw,
 } from 'lucide-react';
 import {
   exportAllJSON,
@@ -22,7 +21,6 @@ export function DataModal({
   activeTrip,
   onClose,
   onImportTrips,
-  onResetDemo,
   showToast,
 }) {
   const fileInputRef = useRef(null);
@@ -290,18 +288,7 @@ export function DataModal({
           </div>
 
           <div style={{ fontSize: '0.78rem', color: 'var(--ink-muted)', display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10, paddingTop: 8, borderTop: '1px solid var(--border)' }}>
-            <span>Sign in with Google to sync trips securely to Firestore.</span>
-            <button
-              type="button"
-              className="btn btn-ghost btn-sm"
-              onClick={() => {
-                onResetDemo();
-                onClose();
-              }}
-            >
-              <RotateCcw size={13} />
-              Add sample trips
-            </button>
+            <span>Your trips are synced securely with Google Sign-In &amp; Cloud Firestore.</span>
           </div>
         </div>
       </div>

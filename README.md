@@ -92,6 +92,6 @@ TripMate/
 └── package.json
 ```
 
-## Sample Data
+## Authentication & First Run
 
-Before signing in, TripMate displays two sample trips (**Goa Coastal Escape** in INR and **Kyoto Autumn Trail** in JPY) so you can explore balances, splits, and charts immediately. On first Google Sign-In, starter copies are added to your private Firestore workspace where you can edit, delete, or replace them anytime.
+TripMate opens directly to a **Google Sign-In** screen with **no demo trips preloaded**. After signing in, new users start with a clean workspace where they can create their first trip or click **Join with Code** (or open a `/?join=<code>` invite link) to collaborate on a friend's shared trip.

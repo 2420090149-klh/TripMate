@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { onAuthStateChanged } from 'firebase/auth';
+import { Compass, Loader2 } from 'lucide-react';
 import {
   auth,
   formatAuthErrorMessage,
@@ -9,7 +10,6 @@ import {
   signInWithGoogle,
   signOutUser,
 } from './firebase';
-import { createSeedState } from './data/seedData';
 import { generateId, todayISO } from './utils/format';
 import { computeTripBalances } from './utils/settlements';
 import {
@@ -32,6 +32,7 @@ import {
 import { exportTripPDF } from './utils/pdfExport';
 import { AuthNoticeBanner } from './components/AuthControls';
 import { InstallAppModal } from './components/InstallAppControl';
+import { LoginScreen } from './components/LoginScreen';
 import { JoinTripModal, ShareTripModal } from './components/ShareJoinModals';
 import { useInstallPrompt } from './hooks/useInstallPrompt';
 import { MobileBottomNav, MobileHeader, Sidebar } from './components/Sidebar';
@@ -64,9 +65,8 @@ export default function App() {
   const [showFallbackLink, setShowFallbackLink] = useState(() => isEmbeddedPreview());
   const [syncStatus, setSyncStatus] = useState('synced'); // 'synced' | 'syncing' | 'error'
 
-  const [sampleTrips] = useState(() => createSeedState().trips);
   const [cloudTrips, setCloudTrips] = useState([]);
-  const [activeTripId, setActiveTripId] = useState(() => createSeedState().activeTripId);
+  const [activeTripId, setActiveTripId] = useState(null);
   const [activeTab, setActiveTab] = useState('expenses');
   const [categoryFilter, setCategoryFilter] = useState('all');
 
@@ -74,13 +74,12 @@ export default function App() {
   const [showNewTripModal, setShowNewTripModal] = useState(false);
   const [showDataModal, setShowDataModal] = useState(false);
   const [showShareModal, setShowShareModal] = useState(false);
-  const [initialJoinCode] = useState(() => readInitialJoinCode());
+  const [initialJoinCode, setInitialJoinCode] = useState(() => readInitialJoinCode());
   const [showJoinModal, setShowJoinModal] = useState(() => Boolean(readInitialJoinCode()));
   const [toast, setToast] = useState(null);
   const toastTimer = useRef(null);
-  const seededUidRef = useRef(null);
 
-  const trips = user ? cloudTrips : sampleTrips;
+  const trips = cloudTrips;
   const installPrompt = useInstallPrompt();
 
   const showToast = useCallback((message, onUndo = null) => {
@@ -96,7 +95,7 @@ export default function App() {
     setToast(null);
   }, []);
 
-  // Auth lifecycle & collaborator-scoped Firestore listener (trip meta + subcollections)
+  // Auth lifecycle & collaborator-scoped Firestore listener (no demo trips preloaded)
   useEffect(() => {
     let unsubTrips = null;
 
@@ -111,8 +110,14 @@ export default function App() {
 
       if (!currentUser) {
         setCloudTrips([]);
+        setActiveTripId(null);
+        setActiveTab('expenses');
+        setCategoryFilter('all');
+        setExpenseDrawer(null);
+        setShowNewTripModal(false);
+        setShowDataModal(false);
+        setShowShareModal(false);
         setSyncStatus('synced');
-        seededUidRef.current = null;
         return;
       }
 
@@ -122,32 +127,12 @@ export default function App() {
 
       unsubTrips = subscribeUserTrips(
         currentUser.uid,
-        async (loadedTrips) => {
-          if (
-            loadedTrips.length === 0 &&
-            seededUidRef.current !== currentUser.uid &&
-            !readInitialJoinCode()
-          ) {
-            seededUidRef.current = currentUser.uid;
-            try {
-              const starterTrips = createSeedState().trips;
-              const createdIds = await batchCreateTripsInCloud(currentUser.uid, starterTrips);
-              setActiveTripId(createdIds[0] || null);
-              setSyncStatus('synced');
-              return;
-            } catch {
-              setSyncStatus('error');
-              return;
-            }
-          }
-
-          seededUidRef.current = currentUser.uid;
+        (loadedTrips) => {
           setCloudTrips(loadedTrips);
           setSyncStatus('synced');
           setActiveTripId((prev) => {
-            if (prev === null) return null;
-            if (loadedTrips.some((t) => t.id === prev)) return prev;
-            return loadedTrips[0]?.id || null;
+            if (!prev) return null;
+            return loadedTrips.some((t) => t.id === prev) ? prev : null;
           });
         },
         () => {
@@ -185,8 +170,8 @@ export default function App() {
   const handleSignOut = useCallback(async () => {
     try {
       await signOutUser();
-      const seed = createSeedState();
-      setActiveTripId(seed.activeTripId);
+      setCloudTrips([]);
+      setActiveTripId(null);
       setActiveTab('expenses');
       setCategoryFilter('all');
       showToast('Signed out');
@@ -195,35 +180,20 @@ export default function App() {
     }
   }, [showToast]);
 
-  // Deferred sign-in on save/create/join
-  const ensureSignedIn = useCallback(async () => {
-    if (auth.currentUser) return auth.currentUser;
-    showToast('Sign in with Google to continue');
-    return handleSignIn();
-  }, [handleSignIn, showToast]);
-
-  const ensureCloudTripId = useCallback(
-    async (uid, trip) => {
-      const existing = cloudTrips.find((t) => t.id === trip.id);
-      if (existing) {
-        return { id: existing.id, isOwner: existing.ownerId === uid, existing };
-      }
-      const id = await createTripInCloud(uid, trip);
-      return { id, isOwner: true, existing: null };
-    },
-    [cloudTrips]
-  );
-
   const activeTrip = useMemo(
     () => trips.find((t) => t.id === activeTripId) || null,
     [trips, activeTripId]
   );
 
   const balances = useMemo(() => computeTripBalances(activeTrip), [activeTrip]);
-  const isCollaboratorOnly = Boolean(user && activeTrip && activeTrip.ownerId && activeTrip.ownerId !== user.uid);
+  const isCollaboratorOnly = Boolean(
+    user && activeTrip && activeTrip.ownerId && activeTrip.ownerId !== user.uid
+  );
 
   // Keyboard shortcuts: N to quick-add expense, Escape to close overlays
   useEffect(() => {
+    if (!user) return undefined;
+
     function handleKeyDown(e) {
       if (e.key === 'Escape') {
         if (expenseDrawer) setExpenseDrawer(null);
@@ -260,7 +230,16 @@ export default function App() {
 
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [activeTrip, expenseDrawer, showNewTripModal, showDataModal, showShareModal, showJoinModal, installPrompt]);
+  }, [
+    user,
+    activeTrip,
+    expenseDrawer,
+    showNewTripModal,
+    showDataModal,
+    showShareModal,
+    showJoinModal,
+    installPrompt,
+  ]);
 
   function handleSelectOverview() {
     setActiveTripId(null);
@@ -274,11 +253,10 @@ export default function App() {
   }
 
   async function handleCreateTrip(newTrip) {
-    const signedIn = await ensureSignedIn();
-    if (!signedIn) return;
+    if (!user) return;
     setSyncStatus('syncing');
     try {
-      const createdId = await createTripInCloud(signedIn.uid, newTrip);
+      const createdId = await createTripInCloud(user.uid, newTrip);
       setSyncStatus('synced');
       setActiveTripId(createdId);
       setActiveTab('expenses');
@@ -292,12 +270,11 @@ export default function App() {
   }
 
   async function handleJoinTrip(code) {
-    const signedIn = await ensureSignedIn();
-    if (!signedIn) {
+    if (!user) {
       return { ok: false, error: 'Please sign in with Google to join a shared trip.' };
     }
     const existingIds = cloudTrips.map((t) => t.id);
-    const res = await joinTripByCode(signedIn.uid, code, existingIds);
+    const res = await joinTripByCode(user.uid, code, existingIds);
     if (!res.ok) return res;
 
     try {
@@ -310,6 +287,7 @@ export default function App() {
       // ignore history errors
     }
 
+    setInitialJoinCode('');
     setActiveTripId(res.tripId);
     setActiveTab('expenses');
     setCategoryFilter('all');
@@ -318,8 +296,7 @@ export default function App() {
   }
 
   async function handleToggleSharing(tripId, enabled) {
-    const signedIn = await ensureSignedIn();
-    if (!signedIn) return;
+    if (!user) return;
     setSyncStatus('syncing');
     try {
       await toggleTripSharingInCloud(tripId, enabled);
@@ -332,11 +309,10 @@ export default function App() {
   }
 
   async function handleLeaveTrip(tripId) {
-    const signedIn = await ensureSignedIn();
-    if (!signedIn) return;
+    if (!user) return;
     setSyncStatus('syncing');
     try {
-      await leaveTripInCloud(signedIn.uid, tripId);
+      await leaveTripInCloud(user.uid, tripId);
       setSyncStatus('synced');
       setActiveTripId(null);
       showToast('You left the shared trip');
@@ -347,21 +323,15 @@ export default function App() {
   }
 
   async function handleUpdateTrip(updatedTrip) {
-    const signedIn = await ensureSignedIn();
-    if (!signedIn) return;
+    if (!user) return;
+    const existing = cloudTrips.find((t) => t.id === updatedTrip.id);
+    if (!existing) return;
+    const isOwner = existing.ownerId === user.uid;
+
     setSyncStatus('syncing');
     try {
-      const { id, isOwner, existing } = await ensureCloudTripId(signedIn.uid, updatedTrip);
-      if (!existing) {
-        setActiveTripId(id);
-        setSyncStatus('synced');
-        return;
-      }
-
-      // Sync trip metadata first
       await updateTripMetaInCloud(updatedTrip, { isOwner });
 
-      // Diff members subcollection (add / rename / delete)
       const prevMembers = existing.members || [];
       const nextMembers = updatedTrip.members || [];
       const prevMap = new Map(prevMembers.map((m) => [m.id, m]));
@@ -370,17 +340,17 @@ export default function App() {
       const memberOps = [];
       nextMembers.forEach((m) => {
         const old = prevMap.get(m.id);
-        if (!old) memberOps.push(saveMemberInCloud(id, signedIn.uid, m, false));
+        if (!old) memberOps.push(saveMemberInCloud(existing.id, user.uid, m, false));
         else if (
           (old.name !== m.name || old.color !== m.color) &&
-          (isOwner || old.addedByUid === signedIn.uid)
+          (isOwner || old.addedByUid === user.uid)
         ) {
-          memberOps.push(saveMemberInCloud(id, signedIn.uid, m, true));
+          memberOps.push(saveMemberInCloud(existing.id, user.uid, m, true));
         }
       });
       prevMembers.forEach((m) => {
-        if (!nextIds.has(m.id) && (isOwner || m.addedByUid === signedIn.uid)) {
-          memberOps.push(deleteMemberInCloud(id, m.id));
+        if (!nextIds.has(m.id) && (isOwner || m.addedByUid === user.uid)) {
+          memberOps.push(deleteMemberInCloud(existing.id, m.id));
         }
       });
       if (memberOps.length > 0) await Promise.all(memberOps);
@@ -393,8 +363,7 @@ export default function App() {
   }
 
   async function handleDuplicateTrip(tripId) {
-    const signedIn = await ensureSignedIn();
-    if (!signedIn) return;
+    if (!user) return;
     const src = trips.find((t) => t.id === tripId);
     if (!src) return;
     const newMembers = src.members.map((m) => ({ ...m, id: generateId('m') }));
@@ -411,7 +380,7 @@ export default function App() {
     };
     setSyncStatus('syncing');
     try {
-      const createdId = await createTripInCloud(signedIn.uid, copy);
+      const createdId = await createTripInCloud(user.uid, copy);
       setSyncStatus('synced');
       setActiveTripId(createdId);
       setActiveTab('settings');
@@ -423,12 +392,11 @@ export default function App() {
   }
 
   async function handleDeleteTrip(tripId) {
-    const signedIn = await ensureSignedIn();
-    if (!signedIn) return;
+    if (!user) return;
     const deleted = trips.find((t) => t.id === tripId);
     setSyncStatus('syncing');
     try {
-      await deleteTripFromCloud(tripId, signedIn.uid);
+      await deleteTripFromCloud(tripId, user.uid);
       setSyncStatus('synced');
       setActiveTripId(null);
       showToast(`Deleted “${deleted?.name || 'trip'}”`);
@@ -439,25 +407,11 @@ export default function App() {
   }
 
   async function handleSaveExpense(expense) {
-    if (!activeTrip) return;
-    const signedIn = await ensureSignedIn();
-    if (!signedIn) return;
+    if (!activeTrip || !user) return;
     const isEdit = expenseDrawer?.mode === 'edit';
     setSyncStatus('syncing');
     try {
-      const existingTrip = cloudTrips.find((t) => t.id === activeTrip.id);
-      if (!existingTrip) {
-        const cloned = {
-          ...activeTrip,
-          expenses: isEdit
-            ? activeTrip.expenses.map((e) => (e.id === expense.id ? expense : e))
-            : [...activeTrip.expenses, expense],
-        };
-        const newId = await createTripInCloud(signedIn.uid, cloned);
-        setActiveTripId(newId);
-      } else {
-        await saveExpenseInCloud(activeTrip.id, signedIn.uid, expense, isEdit);
-      }
+      await saveExpenseInCloud(activeTrip.id, user.uid, expense, isEdit);
       setSyncStatus('synced');
       setExpenseDrawer(null);
       showToast(isEdit ? 'Expense updated' : 'Expense added');
@@ -468,9 +422,7 @@ export default function App() {
   }
 
   async function handleDeleteExpense(expenseId) {
-    if (!activeTrip) return;
-    const signedIn = await ensureSignedIn();
-    if (!signedIn) return;
+    if (!activeTrip || !user) return;
     const removed = activeTrip.expenses.find((e) => e.id === expenseId);
     if (!removed) return;
 
@@ -479,7 +431,7 @@ export default function App() {
       await deleteExpenseInCloud(activeTrip.id, expenseId);
       setSyncStatus('synced');
       showToast(`Removed “${removed.title}”`, () => {
-        saveExpenseInCloud(activeTrip.id, signedIn.uid, removed, false).catch(() => {
+        saveExpenseInCloud(activeTrip.id, user.uid, removed, false).catch(() => {
           showToast('Could not undo removal');
         });
       });
@@ -490,23 +442,12 @@ export default function App() {
   }
 
   async function handleRecordSettlement(settlementInput) {
-    if (!activeTrip) return;
-    const signedIn = await ensureSignedIn();
-    if (!signedIn) return;
+    if (!activeTrip || !user) return;
     const entry = { id: generateId('st'), ...settlementInput };
 
     setSyncStatus('syncing');
     try {
-      const existingTrip = cloudTrips.find((t) => t.id === activeTrip.id);
-      if (!existingTrip) {
-        const newId = await createTripInCloud(signedIn.uid, {
-          ...activeTrip,
-          settlements: [...(activeTrip.settlements || []), entry],
-        });
-        setActiveTripId(newId);
-      } else {
-        await saveSettlementInCloud(activeTrip.id, signedIn.uid, entry);
-      }
+      await saveSettlementInCloud(activeTrip.id, user.uid, entry);
       setSyncStatus('synced');
       showToast('Settlement recorded', () => {
         deleteSettlementInCloud(activeTrip.id, entry.id).catch(() => {
@@ -520,9 +461,7 @@ export default function App() {
   }
 
   async function handleDeleteSettlement(settlementId) {
-    if (!activeTrip) return;
-    const signedIn = await ensureSignedIn();
-    if (!signedIn) return;
+    if (!activeTrip || !user) return;
     const removed = (activeTrip.settlements || []).find((s) => s.id === settlementId);
     if (!removed) return;
 
@@ -531,7 +470,7 @@ export default function App() {
       await deleteSettlementInCloud(activeTrip.id, settlementId);
       setSyncStatus('synced');
       showToast('Settlement removed', () => {
-        saveSettlementInCloud(activeTrip.id, signedIn.uid, removed).catch(() => {
+        saveSettlementInCloud(activeTrip.id, user.uid, removed).catch(() => {
           showToast('Could not restore settlement');
         });
       });
@@ -542,40 +481,21 @@ export default function App() {
   }
 
   async function handleImportTrips(incomingTrips, mode) {
-    const signedIn = await ensureSignedIn();
-    if (!signedIn) return;
+    if (!user) return;
 
     setSyncStatus('syncing');
     try {
       if (mode === 'replace') {
-        const owned = cloudTrips.filter((t) => t.ownerId === signedIn.uid);
-        await Promise.all(owned.map((t) => deleteTripFromCloud(t.id, signedIn.uid)));
+        const owned = cloudTrips.filter((t) => t.ownerId === user.uid);
+        await Promise.all(owned.map((t) => deleteTripFromCloud(t.id, user.uid)));
       }
-      const createdIds = await batchCreateTripsInCloud(signedIn.uid, incomingTrips);
+      const createdIds = await batchCreateTripsInCloud(user.uid, incomingTrips);
       setActiveTripId(createdIds[0] || null);
       setSyncStatus('synced');
       showToast(`Imported ${incomingTrips.length} trip${incomingTrips.length === 1 ? '' : 's'}`);
     } catch {
       setSyncStatus('error');
       showToast('Import failed — check your connection');
-    }
-  }
-
-  async function handleResetDemo() {
-    const signedIn = await ensureSignedIn();
-    if (!signedIn) return;
-    const seedTrips = createSeedState().trips;
-    setSyncStatus('syncing');
-    try {
-      const createdIds = await batchCreateTripsInCloud(signedIn.uid, seedTrips);
-      setActiveTripId(createdIds[0] || null);
-      setActiveTab('expenses');
-      setCategoryFilter('all');
-      setSyncStatus('synced');
-      showToast('Sample trips added to your account');
-    } catch {
-      setSyncStatus('error');
-      showToast('Could not restore sample trips');
     }
   }
 
@@ -603,6 +523,47 @@ export default function App() {
   }
 
   const standaloneUrl = useMemo(() => getStandaloneSignInUrl(), []);
+
+  if (authLoading) {
+    return (
+      <div className="auth-splash" role="status" aria-live="polite">
+        <span className="brand-mark" style={{ width: 44, height: 44, borderRadius: 13 }}>
+          <Compass size={22} strokeWidth={2} />
+        </span>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+          <Loader2 size={16} className="spin" aria-hidden="true" />
+          <span>Loading TripMate…</span>
+        </div>
+      </div>
+    );
+  }
+
+  if (!user) {
+    return (
+      <>
+        <LoginScreen
+          signingIn={signingIn}
+          authError={authError}
+          showFallbackLink={showFallbackLink}
+          standaloneUrl={standaloneUrl}
+          pendingJoinCode={initialJoinCode}
+          showInstallButton={!installPrompt.isInstalled}
+          onSignIn={handleSignIn}
+          onDismissError={() => setAuthError('')}
+          onInstallApp={handleInstallApp}
+        />
+
+        {installPrompt.showGuide && (
+          <InstallAppModal
+            isIOS={installPrompt.isIOS}
+            onClose={installPrompt.closeGuide}
+          />
+        )}
+
+        <Toast toast={toast} onDismiss={dismissToast} />
+      </>
+    );
+  }
 
   return (
     <div className="app-shell">
@@ -710,7 +671,6 @@ export default function App() {
                   onUpdateTrip={handleUpdateTrip}
                   onDuplicateTrip={handleDuplicateTrip}
                   onDeleteTrip={handleDeleteTrip}
-                  onResetDemo={handleResetDemo}
                   showToast={showToast}
                 />
               )}
@@ -768,7 +728,6 @@ export default function App() {
           activeTrip={activeTrip}
           onClose={() => setShowDataModal(false)}
           onImportTrips={handleImportTrips}
-          onResetDemo={handleResetDemo}
           showToast={showToast}
         />
       )}

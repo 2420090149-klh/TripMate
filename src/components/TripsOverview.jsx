@@ -75,7 +75,40 @@ export function TripsOverview({ trips, onSelectTrip, onOpenNewTrip, onOpenJoinTr
         </div>
       )}
 
-      <div className="trips-grid">
+      {trips.length === 0 ? (
+        <div className="panel">
+          <div className="empty-state" style={{ padding: '56px 24px' }}>
+            <span className="empty-icon" aria-hidden="true">
+              <MapPin size={24} />
+            </span>
+            <h2 className="empty-title">No trips yet</h2>
+            <p className="empty-desc">
+              Create your first trip to track expenses and budgets, or enter a trip code from a friend to join theirs.
+            </p>
+            <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', justifyContent: 'center', marginTop: 10 }}>
+              <button
+                type="button"
+                id="empty-create-trip-btn"
+                className="btn btn-primary"
+                onClick={onOpenNewTrip}
+              >
+                <Plus size={16} strokeWidth={2.2} aria-hidden="true" />
+                Create Your First Trip
+              </button>
+              <button
+                type="button"
+                id="empty-join-trip-btn"
+                className="btn btn-secondary"
+                onClick={onOpenJoinTrip}
+              >
+                <UserPlus size={16} aria-hidden="true" />
+                Join with Code
+              </button>
+            </div>
+          </div>
+        </div>
+      ) : (
+        <div className="trips-grid">
         {trips.map((trip) => {
           const { totalSpent, isSettled, transfers } = computeTripBalances(trip);
           const pct = trip.budget > 0 ? Math.min(100, (totalSpent / trip.budget) * 100) : 0;
@@ -201,7 +234,8 @@ export function TripsOverview({ trips, onSelectTrip, onOpenNewTrip, onOpenJoinTr
             Add your destination, travelers, currency, and optional budget.
           </span>
         </button>
-      </div>
+        </div>
+      )}
     </section>
   );
 }
