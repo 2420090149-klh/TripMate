@@ -4,6 +4,7 @@ A calm, editorial **Trip Expense Manager** built with React and Vite. Plan trip 
 
 ## Features
 
+- **Google Sign-In & Cloud Sync**: Sign in with Google (Firebase Auth) to store and sync your trips in real time across devices via **Firestore Enterprise** (`tripmate-db`), protected by owner-isolated security rules (`/users/{uid}/trips/{tripId}`). Preview sample trips before signing in, with deferred Google Sign-In when saving changes.
 - **Multi-Trip Workspace**: Manage multiple trips with custom destinations, dates, base currencies, budgets, notes, status (`Active` / `Completed`), and editorial cover artwork.
 - **Smart Expense Ledger**:
   - Add, edit, and delete expenses with Undo toast recovery.
@@ -30,9 +31,9 @@ A calm, editorial **Trip Expense Manager** built with React and Vite. Plan trip 
 ## Tech Stack
 
 - **React 19** & **Vite 8**
+- **Firebase Auth (Google Sign-In)** & **Cloud Firestore Enterprise** (`tripmate-db`)
 - **Vanilla CSS** design system (warm paper editorial palette, `Fraunces` + `Plus Jakarta Sans` + `JetBrains Mono`)
 - **Lucide React** icons
-- **localStorage** client-side persistence (versioned schema)
 - **Vercel** static SPA deployment via `vercel.json`
 
 ## Local Development
@@ -54,31 +55,36 @@ npm run preview  # Preview the production build locally
 
 1. Push this repository to GitHub (already configured on `main`).
 2. Sign in to [Vercel](https://vercel.com/new) and click **Add New → Project**.
-3. Import **`2420090149-klh/TripMate`**.
+3. Import **`2420090149-klh/TripMate`** (Git Scope: **`2420090149-klh`**).
 4. Vercel automatically detects Vite and applies [`vercel.json`](./vercel.json):
    - **Build Command**: `npm run build`
    - **Output Directory**: `dist`
 5. Click **Deploy** — future pushes to `main` deploy automatically.
+6. **Authorize your Vercel domain for Google Sign-In**: In the Firebase Console (**Authentication → Settings → Authorized domains**), add your deployed Vercel domain (e.g., `tripmate-xxxx.vercel.app`) so Google Sign-In popups work in production.
 
 ## Project Structure
 
 ```text
 TripMate/
 ├── public/
-│   ├── covers/            # Optimized editorial trip cover images
-│   └── favicon.svg        # Custom TripMate compass icon
+│   ├── covers/                 # Optimized editorial trip cover images
+│   └── favicon.svg             # Custom TripMate compass icon
 ├── src/
-│   ├── components/        # Modular UI views, charts, drawer, and modals
-│   ├── data/              # Categories, currencies, and initial sample trips
-│   ├── utils/             # Formatting, integer-unit settlement math, storage/export
-│   ├── App.jsx            # State orchestration, keyboard shortcuts, Undo toast
-│   ├── index.css          # Warm editorial design system & print styles
-│   └── main.jsx           # React entry point
-├── index.html             # SEO metadata, Open Graph tags, Google Fonts
-├── vercel.json            # SPA fallback rewrites & immutable asset caching
+│   ├── components/             # Modular UI views, auth controls, charts, drawer, modals
+│   ├── data/                   # Categories, currencies, and starter sample trips
+│   ├── utils/                  # Formatting, settlement math, Firestore sync, CSV/JSON export
+│   ├── firebase.js             # Firebase App, Google Auth popup, Firestore DB init
+│   ├── App.jsx                 # State orchestration, deferred auth, realtime sync
+│   ├── index.css               # Warm editorial design system & print styles
+│   └── main.jsx                # React entry point
+├── firebase-applet-config.json # Public Firebase Web App config & Firestore DB ID
+├── firebase-blueprint.json     # Firestore data model blueprint
+├── firestore.rules             # Owner-isolated Firestore security rules
+├── index.html                  # SEO metadata, Open Graph tags, Google Fonts
+├── vercel.json                 # SPA fallback rewrites & immutable asset caching
 └── package.json
 ```
 
 ## Sample Data
 
-On first launch, TripMate seeds two sample trips (**Goa Coastal Escape** in INR and **Kyoto Autumn Trail** in JPY) so you can explore balances, splits, and charts immediately. You can edit, delete, or replace them anytime from **Trip & People** or **Export & Backup**.
+Before signing in, TripMate displays two sample trips (**Goa Coastal Escape** in INR and **Kyoto Autumn Trail** in JPY) so you can explore balances, splits, and charts immediately. On first Google Sign-In, starter copies are added to your private Firestore workspace where you can edit, delete, or replace them anytime.

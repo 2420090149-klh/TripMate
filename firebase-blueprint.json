@@ -1,0 +1,118 @@
+{
+  "entities": {
+    "Trip": {
+      "title": "Trip",
+      "description": "A private user-owned trip expense ledger with embedded travelers, expenses, and settlements (single atomic document for low read-quota usage and instant undo/export).",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "description": "Trip document identifier (matches document ID, immutable)",
+          "maxLength": 120,
+          "pattern": "^[a-zA-Z0-9_-]+$"
+        },
+        "ownerId": {
+          "type": "string",
+          "description": "Firebase Auth UID of the trip owner (matches path {uid}, immutable)",
+          "maxLength": 128
+        },
+        "name": {
+          "type": "string",
+          "description": "Display title of the trip",
+          "maxLength": 120
+        },
+        "destination": {
+          "type": "string",
+          "description": "Destination city or region",
+          "maxLength": 160
+        },
+        "startDate": {
+          "type": "string",
+          "description": "ISO start date (YYYY-MM-DD) or empty string",
+          "maxLength": 20,
+          "pattern": "^(|(19|20)[0-9]{2}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01]))$"
+        },
+        "endDate": {
+          "type": "string",
+          "description": "ISO end date (YYYY-MM-DD) or empty string",
+          "maxLength": 20,
+          "pattern": "^(|(19|20)[0-9]{2}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01]))$"
+        },
+        "currency": {
+          "type": "string",
+          "description": "Base ISO 4217 uppercase currency code",
+          "maxLength": 10,
+          "pattern": "^[A-Z]{3,10}$"
+        },
+        "budget": {
+          "type": "number",
+          "description": "Optional non-negative trip budget in base currency (<= 100000000000)"
+        },
+        "cover": {
+          "type": "string",
+          "description": "Relative /covers/ asset path or HTTPS image URL",
+          "maxLength": 500
+        },
+        "status": {
+          "type": "string",
+          "description": "Trip lifecycle status (active or completed)",
+          "maxLength": 20
+        },
+        "notes": {
+          "type": "string",
+          "description": "Freeform trip notes and reminders",
+          "maxLength": 2000
+        },
+        "isSample": {
+          "type": "boolean",
+          "description": "Whether this trip originated from starter sample data"
+        },
+        "members": {
+          "type": "array",
+          "description": "List of traveler objects participating in the trip (1..30 items)"
+        },
+        "expenses": {
+          "type": "array",
+          "description": "List of expense objects logged for the trip (0..250 items)"
+        },
+        "settlements": {
+          "type": "array",
+          "description": "List of recorded settlement transfers (0..250 items)"
+        },
+        "createdAt": {
+          "type": "timestamp",
+          "description": "Firestore server timestamp set on create (== request.time, immutable)"
+        },
+        "updatedAt": {
+          "type": "timestamp",
+          "description": "Firestore server timestamp set on create and update (== request.time)"
+        }
+      },
+      "required": [
+        "id",
+        "ownerId",
+        "name",
+        "destination",
+        "startDate",
+        "endDate",
+        "currency",
+        "budget",
+        "cover",
+        "status",
+        "notes",
+        "isSample",
+        "members",
+        "expenses",
+        "settlements",
+        "createdAt",
+        "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/users/{uid}/trips/{tripId}": {
+      "schema": "Trip",
+      "description": "Private trip ledgers isolated per authenticated user namespace"
+    }
+  }
+}

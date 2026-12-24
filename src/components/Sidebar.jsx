@@ -10,10 +10,17 @@ import {
 } from 'lucide-react';
 import { computeTripBalances } from '../utils/settlements';
 import { formatMoney } from '../utils/format';
+import { AccountCard, GoogleLogo } from './AuthControls';
 
 export function Sidebar({
   trips,
   activeTripId,
+  user,
+  authLoading,
+  signingIn,
+  syncStatus,
+  onSignIn,
+  onSignOut,
   onSelectOverview,
   onSelectTrip,
   onOpenNewTrip,
@@ -113,6 +120,16 @@ export function Sidebar({
           <Download size={16} strokeWidth={1.9} aria-hidden="true" />
           <span>Export &amp; Backup</span>
         </button>
+
+        <AccountCard
+          user={user}
+          authLoading={authLoading}
+          syncStatus={syncStatus}
+          signingIn={signingIn}
+          onSignIn={onSignIn}
+          onSignOut={onSignOut}
+        />
+
         <div className="sidebar-hint">
           <span className="kbd">N</span>
           <span>Quick add expense</span>
@@ -122,7 +139,16 @@ export function Sidebar({
   );
 }
 
-export function MobileHeader({ activeTrip, onSelectOverview, onOpenDataModal, onOpenNewTrip }) {
+export function MobileHeader({
+  activeTrip,
+  user,
+  signingIn,
+  onSignIn,
+  onSignOut,
+  onSelectOverview,
+  onOpenDataModal,
+  onOpenNewTrip,
+}) {
   return (
     <header className="mobile-header">
       <button
@@ -148,6 +174,31 @@ export function MobileHeader({ activeTrip, onSelectOverview, onOpenDataModal, on
         >
           <Download size={18} />
         </button>
+        {user ? (
+          <button
+            type="button"
+            className="mobile-avatar-btn"
+            title={`Signed in as ${user.displayName || user.email} (tap to sign out)`}
+            aria-label="Sign out"
+            onClick={onSignOut}
+          >
+            {user.photoURL ? (
+              <img src={user.photoURL} alt="" referrerPolicy="no-referrer" />
+            ) : (
+              <span>{(user.displayName || user.email || 'U')[0].toUpperCase()}</span>
+            )}
+          </button>
+        ) : (
+          <button
+            type="button"
+            className="btn btn-secondary btn-sm"
+            disabled={signingIn}
+            onClick={onSignIn}
+          >
+            <GoogleLogo size={14} />
+            <span>Sign in</span>
+          </button>
+        )}
         {!activeTrip && (
           <button
             type="button"
@@ -155,7 +206,7 @@ export function MobileHeader({ activeTrip, onSelectOverview, onOpenDataModal, on
             onClick={onOpenNewTrip}
           >
             <Plus size={15} />
-            New Trip
+            New
           </button>
         )}
       </div>

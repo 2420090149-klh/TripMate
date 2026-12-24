@@ -1,8 +1,25 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { onAuthStateChanged } from 'firebase/auth';
+import {
+  auth,
+  formatAuthErrorMessage,
+  getStandaloneSignInUrl,
+  isEmbeddedPreview,
+  isPopupFallbackError,
+  signInWithGoogle,
+  signOutUser,
+} from './firebase';
 import { createSeedState } from './data/seedData';
 import { generateId, todayISO } from './utils/format';
 import { computeTripBalances } from './utils/settlements';
-import { loadState, saveState } from './utils/storage';
+import {
+  batchCreateTripsInCloud,
+  createTripInCloud,
+  deleteTripFromCloud,
+  subscribeUserTrips,
+  updateTripInCloud,
+} from './utils/cloudTrips';
+import { AuthNoticeBanner } from './components/AuthControls';
 import { MobileBottomNav, MobileHeader, Sidebar } from './components/Sidebar';
 import { TripsOverview } from './components/TripsOverview';
 import { TripHeader } from './components/TripHeader';
@@ -16,19 +33,27 @@ import { DataModal } from './components/DataModal';
 import { Toast } from './components/Toast';
 
 export default function App() {
-  const [state, setState] = useState(() => loadState());
+  const [user, setUser] = useState(null);
+  const [authLoading, setAuthLoading] = useState(true);
+  const [signingIn, setSigningIn] = useState(false);
+  const [authError, setAuthError] = useState('');
+  const [showFallbackLink, setShowFallbackLink] = useState(() => isEmbeddedPreview());
+  const [syncStatus, setSyncStatus] = useState('synced'); // 'synced' | 'syncing' | 'error'
+
+  const [sampleTrips] = useState(() => createSeedState().trips);
+  const [cloudTrips, setCloudTrips] = useState([]);
+  const [activeTripId, setActiveTripId] = useState(() => createSeedState().activeTripId);
   const [activeTab, setActiveTab] = useState('expenses');
   const [categoryFilter, setCategoryFilter] = useState('all');
 
-  const [expenseDrawer, setExpenseDrawer] = useState(null); // null | { mode: 'new' | 'edit', expense? }
+  const [expenseDrawer, setExpenseDrawer] = useState(null);
   const [showNewTripModal, setShowNewTripModal] = useState(false);
   const [showDataModal, setShowDataModal] = useState(false);
   const [toast, setToast] = useState(null);
   const toastTimer = useRef(null);
+  const seededUidRef = useRef(null);
 
-  useEffect(() => {
-    saveState(state);
-  }, [state]);
+  const trips = user ? cloudTrips : sampleTrips;
 
   const showToast = useCallback((message, onUndo = null) => {
     if (toastTimer.current) clearTimeout(toastTimer.current);
@@ -43,9 +68,153 @@ export default function App() {
     setToast(null);
   }, []);
 
+  // Auth lifecycle & user-scoped Firestore listener
+  useEffect(() => {
+    let unsubTrips = null;
+
+    const unsubAuth = onAuthStateChanged(auth, (currentUser) => {
+      if (unsubTrips) {
+        unsubTrips();
+        unsubTrips = null;
+      }
+
+      setUser(currentUser);
+      setAuthLoading(false);
+
+      if (!currentUser) {
+        setCloudTrips([]);
+        setSyncStatus('synced');
+        seededUidRef.current = null;
+        return;
+      }
+
+      setAuthError('');
+      setShowFallbackLink(false);
+      setSyncStatus('syncing');
+
+      unsubTrips = subscribeUserTrips(
+        currentUser.uid,
+        async (loadedTrips) => {
+          if (loadedTrips.length === 0 && seededUidRef.current !== currentUser.uid) {
+            seededUidRef.current = currentUser.uid;
+            try {
+              const starterTrips = createSeedState().trips.map((t) => ({
+                ...t,
+                id: generateId('trip'),
+              }));
+              await batchCreateTripsInCloud(currentUser.uid, starterTrips);
+              setActiveTripId(starterTrips[0]?.id || null);
+              setSyncStatus('synced');
+              return;
+            } catch {
+              setSyncStatus('error');
+              return;
+            }
+          }
+
+          seededUidRef.current = currentUser.uid;
+          setCloudTrips(loadedTrips);
+          setSyncStatus('synced');
+          setActiveTripId((prev) => {
+            if (prev === null) return null;
+            if (loadedTrips.some((t) => t.id === prev)) return prev;
+            return loadedTrips[0]?.id || null;
+          });
+        },
+        () => {
+          setSyncStatus('error');
+          showToast('Unable to sync trips from Firestore');
+        }
+      );
+    });
+
+    return () => {
+      if (unsubTrips) unsubTrips();
+      unsubAuth();
+    };
+  }, [showToast]);
+
+  const handleSignIn = useCallback(async () => {
+    setAuthError('');
+    setSigningIn(true);
+    try {
+      const res = await signInWithGoogle();
+      if (res.redirected) return null;
+      showToast(`Signed in as ${res.user.displayName || res.user.email}`);
+      return res.user;
+    } catch (err) {
+      setAuthError(formatAuthErrorMessage(err));
+      if (isPopupFallbackError(err)) {
+        setShowFallbackLink(true);
+      }
+      return null;
+    } finally {
+      setSigningIn(false);
+    }
+  }, [showToast]);
+
+  const handleSignOut = useCallback(async () => {
+    try {
+      await signOutUser();
+      const seed = createSeedState();
+      setActiveTripId(seed.activeTripId);
+      setActiveTab('expenses');
+      setCategoryFilter('all');
+      showToast('Signed out');
+    } catch {
+      showToast('Could not sign out right now');
+    }
+  }, [showToast]);
+
+  // Deferred sign-in on save/create/modify
+  const ensureSignedIn = useCallback(async () => {
+    if (auth.currentUser) return auth.currentUser;
+    showToast('Sign in with Google to save changes');
+    return handleSignIn();
+  }, [handleSignIn, showToast]);
+
+  const saveNewTrip = useCallback(
+    async (uid, trip) => {
+      setSyncStatus('syncing');
+      try {
+        const id = await createTripInCloud(uid, trip);
+        setSyncStatus('synced');
+        return id;
+      } catch {
+        setSyncStatus('error');
+        showToast('Failed to create trip in cloud');
+        return null;
+      }
+    },
+    [showToast]
+  );
+
+  const saveExistingTrip = useCallback(
+    async (uid, trip) => {
+      setSyncStatus('syncing');
+      try {
+        const existsInCloud = cloudTrips.some((t) => t.id === trip.id);
+        if (existsInCloud) {
+          await updateTripInCloud(uid, trip);
+          setSyncStatus('synced');
+          return trip.id;
+        }
+        const newTrip = { ...trip, id: generateId('trip') };
+        const id = await createTripInCloud(uid, newTrip);
+        setSyncStatus('synced');
+        return id;
+      } catch {
+        setSyncStatus('error');
+        showToast('Failed to save to cloud — check connection');
+        return null;
+      }
+    },
+    [cloudTrips, showToast]
+  );
+
   const activeTrip = useMemo(
-    () => state.trips.find((t) => t.id === state.activeTripId) || null,
-    [state.trips, state.activeTripId]
+    () => trips.find((t) => t.id === activeTripId) || null,
+    [trips, activeTripId]
   );
 
   const balances = useMemo(() => computeTripBalances(activeTrip), [activeTrip]);
@@ -61,10 +230,20 @@ export default function App() {
       }
 
       const tag = e.target?.tagName?.toLowerCase();
-      const isTyping = tag === 'input' || tag === 'textarea' || tag === 'select' || e.target?.isContentEditable;
+      const isTyping =
+        tag === 'input' ||
+        tag === 'textarea' ||
+        tag === 'select' ||
+        e.target?.isContentEditable;
       if (isTyping || e.metaKey || e.ctrlKey || e.altKey) return;
 
-      if (e.key.toLowerCase() === 'n' && activeTrip && !expenseDrawer && !showNewTripModal && !showDataModal) {
+      if (
+        e.key.toLowerCase() === 'n' &&
+        activeTrip &&
+        !expenseDrawer &&
+        !showNewTripModal &&
+        !showDataModal
+      ) {
         e.preventDefault();
         setExpenseDrawer({ mode: 'new' });
       }
@@ -75,44 +254,44 @@ export default function App() {
   }, [activeTrip, expenseDrawer, showNewTripModal, showDataModal]);
 
   function handleSelectOverview() {
-    setState((prev) => ({ ...prev, activeTripId: null }));
+    setActiveTripId(null);
     setCategoryFilter('all');
   }
 
   function handleSelectTrip(tripId) {
-    setState((prev) => ({ ...prev, activeTripId: tripId }));
+    setActiveTripId(tripId);
     setActiveTab('expenses');
     setCategoryFilter('all');
   }
 
-  function handleCreateTrip(newTrip) {
-    setState((prev) => ({
-      ...prev,
-      activeTripId: newTrip.id,
-      trips: [newTrip, ...prev.trips],
-    }));
+  async function handleCreateTrip(newTrip) {
+    const signedIn = await ensureSignedIn();
+    if (!signedIn) return;
+    const createdId = await saveNewTrip(signedIn.uid, newTrip);
+    if (!createdId) return;
+    setActiveTripId(createdId);
     setActiveTab('expenses');
     setCategoryFilter('all');
     setShowNewTripModal(false);
     showToast(`Created “${newTrip.name}”`);
   }
 
-  function handleUpdateTrip(updatedTrip) {
-    setState((prev) => ({
-      ...prev,
-      trips: prev.trips.map((t) => (t.id === updatedTrip.id ? updatedTrip : t)),
-    }));
+  async function handleUpdateTrip(updatedTrip) {
+    const signedIn = await ensureSignedIn();
+    if (!signedIn) return;
+    const savedId = await saveExistingTrip(signedIn.uid, updatedTrip);
+    if (savedId && savedId !== updatedTrip.id) setActiveTripId(savedId);
   }
 
-  function handleDuplicateTrip(tripId) {
-    const src = state.trips.find((t) => t.id === tripId);
+  async function handleDuplicateTrip(tripId) {
+    const signedIn = await ensureSignedIn();
+    if (!signedIn) return;
+    const src = trips.find((t) => t.id === tripId);
     if (!src) return;
-    const memberIdMap = {};
-    const newMembers = src.members.map((m) => {
-      const nextId = generateId('m');
-      memberIdMap[m.id] = nextId;
-      return { ...m, id: nextId };
-    });
+    const newMembers = src.members.map((m) => ({
+      ...m,
+      id: generateId('m'),
+    }));
     const copy = {
       ...src,
       id: generateId('trip'),
@@ -125,151 +304,157 @@ export default function App() {
       startDate: todayISO(),
       endDate: '',
     };
-    setState((prev) => ({
-      ...prev,
-      activeTripId: copy.id,
-      trips: [copy, ...prev.trips],
-    }));
+    const createdId = await saveNewTrip(signedIn.uid, copy);
+    if (!createdId) return;
+    setActiveTripId(createdId);
     setActiveTab('settings');
     showToast(`Duplicated “${src.name}”`);
   }
 
-  function handleDeleteTrip(tripId) {
-    const deleted = state.trips.find((t) => t.id === tripId);
-    setState((prev) => {
-      const remaining = prev.trips.filter((t) => t.id !== tripId);
-      return {
-        ...prev,
-        activeTripId: null,
-        trips: remaining,
-      };
-    });
-    showToast(`Deleted “${deleted?.name || 'trip'}”`);
+  async function handleDeleteTrip(tripId) {
+    const signedIn = await ensureSignedIn();
+    if (!signedIn) return;
+    const deleted = trips.find((t) => t.id === tripId);
+    setSyncStatus('syncing');
+    try {
+      await deleteTripFromCloud(signedIn.uid, tripId);
+      setSyncStatus('synced');
+      setActiveTripId(null);
+      showToast(`Deleted “${deleted?.name || 'trip'}”`);
+    } catch {
+      setSyncStatus('error');
+      showToast('Could not delete trip');
+    }
   }
 
-  function handleSaveExpense(expense) {
+  async function handleSaveExpense(expense) {
     if (!activeTrip) return;
+    const signedIn = await ensureSignedIn();
+    if (!signedIn) return;
     const isEdit = expenseDrawer?.mode === 'edit';
-    setState((prev) => ({
-      ...prev,
-      trips: prev.trips.map((t) => {
-        if (t.id !== activeTrip.id) return t;
-        const expenses = isEdit
-          ? t.expenses.map((e) => (e.id === expense.id ? expense : e))
-          : [...t.expenses, expense];
-        return { ...t, expenses };
-      }),
-    }));
+    const nextTrip = {
+      ...activeTrip,
+      expenses: isEdit
+        ? activeTrip.expenses.map((e) => (e.id === expense.id ? expense : e))
+        : [...activeTrip.expenses, expense],
+    };
+    const savedId = await saveExistingTrip(signedIn.uid, nextTrip);
+    if (!savedId) return;
+    if (savedId !== activeTrip.id) setActiveTripId(savedId);
     setExpenseDrawer(null);
     showToast(isEdit ? 'Expense updated' : 'Expense added');
   }
 
-  function handleDeleteExpense(expenseId) {
+  async function handleDeleteExpense(expenseId) {
     if (!activeTrip) return;
-    const targetTripId = activeTrip.id;
+    const signedIn = await ensureSignedIn();
+    if (!signedIn) return;
     const removed = activeTrip.expenses.find((e) => e.id === expenseId);
     if (!removed) return;
 
-    setState((prev) => ({
-      ...prev,
-      trips: prev.trips.map((t) =>
-        t.id === targetTripId
-          ? { ...t, expenses: t.expenses.filter((e) => e.id !== expenseId) }
-          : t
-      ),
-    }));
+    const prevTrip = activeTrip;
+    const nextTrip = {
+      ...activeTrip,
+      expenses: activeTrip.expenses.filter((e) => e.id !== expenseId),
+    };
+    const savedId = await saveExistingTrip(signedIn.uid, nextTrip);
+    if (!savedId) return;
 
     showToast(`Removed “${removed.title}”`, () => {
-      setState((prev) => ({
-        ...prev,
-        trips: prev.trips.map((t) =>
-          t.id === targetTripId ? { ...t, expenses: [...t.expenses, removed] } : t
-        ),
-      }));
+      updateTripInCloud(signedIn.uid, { ...prevTrip, id: savedId }).catch(() => {
+        showToast('Could not undo removal');
+      });
     });
   }
 
-  function handleRecordSettlement(settlementInput) {
+  async function handleRecordSettlement(settlementInput) {
     if (!activeTrip) return;
+    const signedIn = await ensureSignedIn();
+    if (!signedIn) return;
     const entry = {
       id: generateId('st'),
       ...settlementInput,
     };
-    const targetTripId = activeTrip.id;
-    setState((prev) => ({
-      ...prev,
-      trips: prev.trips.map((t) =>
-        t.id === targetTripId
-          ? { ...t, settlements: [...(t.settlements || []), entry] }
-          : t
-      ),
-    }));
+    const prevTrip = activeTrip;
+    const nextTrip = {
+      ...activeTrip,
+      settlements: [...(activeTrip.settlements || []), entry],
+    };
+    const savedId = await saveExistingTrip(signedIn.uid, nextTrip);
+    if (!savedId) return;
+
     showToast('Settlement recorded', () => {
-      setState((prev) => ({
-        ...prev,
-        trips: prev.trips.map((t) =>
-          t.id === targetTripId
-            ? { ...t, settlements: (t.settlements || []).filter((s) => s.id !== entry.id) }
-            : t
-        ),
-      }));
+      updateTripInCloud(signedIn.uid, { ...prevTrip, id: savedId }).catch(() => {
+        showToast('Could not undo settlement');
+      });
     });
   }
 
-  function handleDeleteSettlement(settlementId) {
+  async function handleDeleteSettlement(settlementId) {
     if (!activeTrip) return;
-    const targetTripId = activeTrip.id;
+    const signedIn = await ensureSignedIn();
+    if (!signedIn) return;
     const removed = (activeTrip.settlements || []).find((s) => s.id === settlementId);
     if (!removed) return;
 
-    setState((prev) => ({
-      ...prev,
-      trips: prev.trips.map((t) =>
-        t.id === targetTripId
-          ? { ...t, settlements: (t.settlements || []).filter((s) => s.id !== settlementId) }
-          : t
-      ),
-    }));
+    const prevTrip = activeTrip;
+    const nextTrip = {
+      ...activeTrip,
+      settlements: (activeTrip.settlements || []).filter((s) => s.id !== settlementId),
+    };
+    const savedId = await saveExistingTrip(signedIn.uid, nextTrip);
+    if (!savedId) return;
+
     showToast('Settlement removed', () => {
-      setState((prev) => ({
-        ...prev,
-        trips: prev.trips.map((t) =>
-          t.id === targetTripId
-            ? { ...t, settlements: [...(t.settlements || []), removed] }
-            : t
-        ),
-      }));
+      updateTripInCloud(signedIn.uid, { ...prevTrip, id: savedId }).catch(() => {
+        showToast('Could not restore settlement');
+      });
     });
   }
 
-  function handleImportTrips(incomingTrips, mode) {
-    setState((prev) => {
+  async function handleImportTrips(incomingTrips, mode) {
+    const signedIn = await ensureSignedIn();
+    if (!signedIn) return;
+
+    setSyncStatus('syncing');
+    try {
       if (mode === 'replace') {
-        return {
-          version: 1,
-          activeTripId: incomingTrips[0]?.id || null,
-          trips: incomingTrips,
-        };
+        await Promise.all(cloudTrips.map((t) => deleteTripFromCloud(signedIn.uid, t.id)));
       }
-      const existingIds = new Set(prev.trips.map((t) => t.id));
-      const deduped = incomingTrips.map((t) =>
-        existingIds.has(t.id) ? { ...t, id: generateId('trip'), name: `${t.name} (Imported)` } : t
-      );
-      return {
-        ...prev,
-        activeTripId: deduped[0]?.id || prev.activeTripId,
-        trips: [...deduped, ...prev.trips],
-      };
-    });
-    showToast(`Imported ${incomingTrips.length} trip${incomingTrips.length === 1 ? '' : 's'}`);
+      // Always generate fresh IDs on import to avoid collisions
+      const sanitized = incomingTrips.map((t) => ({
+        ...t,
+        id: generateId('trip'),
+      }));
+      const createdIds = await batchCreateTripsInCloud(signedIn.uid, sanitized);
+      setActiveTripId(createdIds[0] || null);
+      setSyncStatus('synced');
+      showToast(`Imported ${sanitized.length} trip${sanitized.length === 1 ? '' : 's'}`);
+    } catch {
+      setSyncStatus('error');
+      showToast('Import failed — check your connection');
+    }
   }
 
-  function handleResetDemo() {
-    const seed = createSeedState();
-    setState(seed);
-    setActiveTab('expenses');
-    setCategoryFilter('all');
-    showToast('Sample trips restored');
+  async function handleResetDemo() {
+    const signedIn = await ensureSignedIn();
+    if (!signedIn) return;
+    const seedTrips = createSeedState().trips.map((t) => ({
+      ...t,
+      id: generateId('trip'),
+    }));
+    setSyncStatus('syncing');
+    try {
+      const createdIds = await batchCreateTripsInCloud(signedIn.uid, seedTrips);
+      setActiveTripId(createdIds[0] || null);
+      setActiveTab('expenses');
+      setCategoryFilter('all');
+      setSyncStatus('synced');
+      showToast('Sample trips added to your account');
+    } catch {
+      setSyncStatus('error');
+      showToast('Could not restore sample trips');
+    }
   }
 
   function handleFilterFromInsights(categoryId) {
@@ -277,11 +462,19 @@ export default function App() {
     setActiveTab('expenses');
   }
 
+  const standaloneUrl = useMemo(() => getStandaloneSignInUrl(), []);
+
   return (
     <div className="app-shell">
       <Sidebar
-        trips={state.trips}
-        activeTripId={state.activeTripId}
+        trips={trips}
+        activeTripId={activeTripId}
+        user={user}
+        authLoading={authLoading}
+        signingIn={signingIn}
+        syncStatus={syncStatus}
+        onSignIn={handleSignIn}
+        onSignOut={handleSignOut}
         onSelectOverview={handleSelectOverview}
         onSelectTrip={handleSelectTrip}
         onOpenNewTrip={() => setShowNewTripModal(true)}
@@ -291,15 +484,29 @@ export default function App() {
       <div className="main-area">
         <MobileHeader
           activeTrip={activeTrip}
+          user={user}
+          signingIn={signingIn}
+          onSignIn={handleSignIn}
+          onSignOut={handleSignOut}
           onSelectOverview={handleSelectOverview}
           onOpenDataModal={() => setShowDataModal(true)}
           onOpenNewTrip={() => setShowNewTripModal(true)}
         />
 
         <main className="main-container">
+          <AuthNoticeBanner
+            user={user}
+            authError={authError}
+            showFallbackLink={showFallbackLink}
+            standaloneUrl={standaloneUrl}
+            signingIn={signingIn}
+            onSignIn={handleSignIn}
+            onDismissError={() => setAuthError('')}
+          />
+
           {!activeTrip ? (
             <TripsOverview
-              trips={state.trips}
+              trips={trips}
               onSelectTrip={handleSelectTrip}
               onOpenNewTrip={() => setShowNewTripModal(true)}
               onOpenDataModal={() => setShowDataModal(true)}
@@ -386,7 +593,7 @@ export default function App() {
 
       {showDataModal && (
         <DataModal
-          trips={state.trips}
+          trips={trips}
           activeTrip={activeTrip}
           onClose={() => setShowDataModal(false)}
           onImportTrips={handleImportTrips}

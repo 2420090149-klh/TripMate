@@ -244,7 +244,7 @@ export function DataModal({
           </div>
 
           <div style={{ fontSize: '0.78rem', color: 'var(--ink-muted)', display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10, paddingTop: 8, borderTop: '1px solid var(--border)' }}>
-            <span>All trips are saved privately in this browser’s local storage.</span>
+            <span>Sign in with Google to sync trips securely to Firestore.</span>
             <button
               type="button"
               className="btn btn-ghost btn-sm"
@@ -254,7 +254,7 @@ export function DataModal({
               }}
             >
               <RotateCcw size={13} />
-              Restore samples
+              Add sample trips
             </button>
           </div>
         </div>
